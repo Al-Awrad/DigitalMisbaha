@@ -112,3 +112,23 @@ test("saved templates preserve only the quantized features", () => {
   assert.throws(() => encodePattern([[new Float32Array(320)]]));
   assert.throws(() => decodePattern('["AA=="]'));
 });
+import { openingPhrase } from "./detector.mjs";
+test("learn a full first dhikr or the unit of a repeated opening", () => {
+  for (const [text, n] of [
+    ["أستغفر الله", 1],
+    ["أستغفر الله أستغفر الله أستغفر الله", 3],
+    ["استغفرالله، أستغفر الله أستغفر", 2],
+    ["الله الله الله", 3],
+    ["لا إله إلا الله وحده لا شريك له له الملك وله الحمد", 1],
+    ["سبحان الله وبحمده سبحان الله العظيم", 1],
+    ["سبحان الله وبحمده سبحان الله وبحمده", 2],
+  ]) {
+    const first = openingPhrase(text);
+    assert.equal(first.repeating, n > 1, text);
+    assert.equal(
+      new ArabicMatches(first.name).accept({ results: [result(text)] }),
+      n,
+      text,
+    );
+  }
+});
