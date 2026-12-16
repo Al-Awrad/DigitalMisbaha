@@ -585,3 +585,52 @@ body:has(dialog[open]) {
     width: min(75svh, 38vw);
   }
 }
+#heard {
+  display: none;
+}
+.live #heard {
+  display: block;
+  width: 100%;
+  font-size: 13px;
+  line-height: 1.7;
+  min-height: 1.7em;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  overflow: hidden;
+  color: var(--accent);
+}
+.live #status {
+  margin-bottom: 0;
+}
+@media (max-height: 660px) {
+  .live #counter {
+    width: min(66vw, 32svh);
+  }
+}
+textarea {
+  color: var(--text);
+  background: var(--bg);
+  width: 100%;
+  border-radius: 14px;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  font:
+    700 24px/1.8 Amiri,
+    serif;
+  resize: vertical;
+}
+#phrase {
+  max-height: 5.4em;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+#choose.long #phrase {
+  line-height: 1.8;
+}
+#choose svg {
+  border: 1px solid var(--edge);
+  border-radius: 50%;
+  width: 26px;
+  height: 26px;
+  padding: 3px;
+}

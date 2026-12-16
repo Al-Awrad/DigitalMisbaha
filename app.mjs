@@ -1,16 +1,8 @@
-import { Detector, ArabicMatches, normalize } from "./detector.mjs";
+import { Detector, ArabicMatches, normalize } from "./detector.mjs?v=2";
+import { loadPattern, storePattern } from "./patterns.mjs";
 const $ = (q) => document.querySelector(q),
   root = document.documentElement;
 const num = (x) => String(x).replace(/[0-9]/g, (d) => "٠١٢٣٤٥٦٧٨٩"[d]);
-const names = [
-  "أَسْتَغْفِرُ اللّٰهَ",
-  "سُبْحَانَ اللّٰهِ",
-  "الْحَمْدُ لِلّٰهِ",
-  "اللّٰهُ أَكْبَرُ",
-  "لَا إِلٰهَ إِلَّا اللّٰهُ",
-  "سُبْحَانَ اللّٰهِ وَبِحَمْدِهِ",
-  "لَا حَوْلَ وَلَا قُوَّةَ إِلَّا بِاللّٰهِ",
-];
 const themes = {
   blue: "السَّحَر",
   jade: "الروضة",
@@ -22,7 +14,8 @@ const themes = {
 const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
 const key = "voice-misbaha-v1";
 let data = {
-  items: names.map((name) => ({ name, n: 0 })),
+  items: [{ name: "", n: 0 }],
+  voiceFirst: true,
   idx: 0,
   size: 33,
   theme: "blue",
@@ -31,14 +24,42 @@ let data = {
 try {
   data = JSON.parse(localStorage.getItem(key)) || data;
 } catch {}
+// Preserve old counts but do not present the old preset library as learned text.
+if (!data.voiceFirst) {
+  const previous = data.items[data.idx];
+  if (!previous?.custom && !previous?.n) {
+    data.idx = data.items.push({ name: "", n: 0 }) - 1;
+  }
+  data.voiceFirst = true;
+}
 const item = () => data.items[data.idx];
 const dialog = $("dialog"),
   panel = $("#panel");
 let templates = new Map(),
   job = null,
-  web = false,
+  web = Boolean(SR && item().web),
   unavailable = false;
-const refs = () => templates.get(data.idx) || [];
+const unsaved = new Set();
+function refs() {
+  if (!templates.has(data.idx)) {
+    try {
+      templates.set(data.idx, loadPattern(item().name));
+    } catch {
+      templates.set(data.idx, []);
+      unsaved.add(data.idx);
+    }
+  }
+  return templates.get(data.idx);
+}
+function useWeb(value) {
+  web = value;
+  item().web = value;
+  save();
+}
+function trace(text) {
+  $("#heard").textContent = text;
+}
+
 function say(s) {
   $("#status").textContent = s;
 }
@@ -69,6 +90,13 @@ function sheet(title) {
 }
 $("#close").onclick = () => dialog.close();
 function modeLabel() {
+  if (!item().name && !job) {
+    $("#mode").textContent = "إعدادات الصوت";
+    $("#action").textContent = SR ? "تعلّم الذكر بصوتي" : "تعلّم النمط الصوتي";
+    say("قل ذكرك مرة، ثم كرّره للعدّ");
+    return;
+  }
+
   $("#mode").textContent = web
     ? "التعرّف على الكلام العربي · تغيير"
     : "مطابقة محليّة · إعدادات الصوت";
@@ -81,7 +109,9 @@ function modeLabel() {
       : web
         ? "التعرّف على الكلام عبر المتصفح"
         : refs().length
-          ? "جاهز للاستماع · النمط مؤقت لهذه الصفحة"
+          ? unsaved.has(data.idx)
+            ? "تعذّر حفظ النمط · متاح لهذه الجلسة فقط"
+            : "النمط محفوظ على الجهاز · " + num(refs().length) + " من ٣ أمثلة"
           : "ردّد ذكرك مرة لتحديد نمطه الصوتي",
   );
 }
@@ -97,7 +127,12 @@ function meter(power) {
 }
 function draw() {
   root.dataset.theme = data.theme;
-  $("#phrase").textContent = item().name;
+  $("#phrase").textContent = item().name || "ذِكْرٌ جَدِيدٌ";
+  $("#choose").title = "تعلّم ذكر جديد";
+  $("#choose").setAttribute(
+    "aria-label",
+    (item().name || "") + " · تعلّم ذكر جديد",
+  );
   $("#choose").classList.toggle("long", item().name.length > 30);
   $("#dots").replaceChildren();
   for (let i = 0; i < data.size; i++) {
@@ -183,7 +218,12 @@ function stop(text) {
       old.recognition?.abort();
     } catch {}
     clearTimeout(old.timeout);
+    clearTimeout(old.enrollTimer);
+    clearTimeout(old.finishTimer);
   }
+  if (old?.enroll) $("#phrase").textContent = item().name || "ذِكْرٌ جَدِيدٌ";
+  trace("");
+  $("#mic").disabled = false;
   document.body.classList.remove("live");
   meter(0);
   modeLabel();
@@ -200,8 +240,18 @@ function begin(learning) {
 function sampleDone(list) {
   stop();
   templates.set(data.idx, list);
+  try {
+    storePattern(item().name, list);
+    unsaved.delete(data.idx);
+  } catch {
+    unsaved.add(data.idx);
+  }
   modeLabel();
-  sheet("تم التقاط النمط");
+  sheet(
+    unsaved.has(data.idx)
+      ? "تعذّر الحفظ · لهذه الجلسة فقط"
+      : "حُفظ النمط على هذا الجهاز",
+  );
   el(
     "p",
     "عدد الأمثلة: " +
@@ -287,9 +337,19 @@ async function local(learning) {
         if (type === "sample") sampleDone(list);
         if (type === "count") {
           add();
-          say("تم العدّ · أستمع للتكرار التالي");
+          say("تم العدّ · " + num(item().n));
+          trace("✓ اكتمل النمط الصوتي");
         }
-        if (type === "miss") say("لم يتطابق الصوت · ما زلت أستمع");
+        if (type === "miss") {
+          say("لم يُحتسب هذا الصوت");
+          trace(
+            !Number.isFinite(value)
+              ? "تختلف المدة · حاول بنفس الإيقاع"
+              : "النمط مختلف · تحقّق من الحساسية",
+          );
+        }
+        if (type === "voice" && !learning) trace("أقارن النمط الصوتي…");
+        if (type === "short" && !learning) trace("صوت قصير جدًا · لم يُحتسب");
         if (type === "short" && learning)
           stop("الصوت قصير أو خافت. اقترب من الميكروفون وحاول مجددًا.");
         if (type === "timeout") stop("الحد الأقصى للمثال دقيقة واحدة");
@@ -320,7 +380,7 @@ function learn() {
   sheet("التعرّف على نمط صوتك");
   el(
     "p",
-    "اختر أيّ ذكر، قصيرًا أو طويلًا. لا يلزم كتابة كلماته. يطابق العدّ المحلي النغمة والإيقاع، ولا يتحقّق من معنى الكلمات.",
+    "ردّد ذكرك كاملًا، قصيرًا أو طويلًا. يطابق العدّ المحلي النغمة والإيقاع، ولا يتحقّق من معنى الكلمات.",
   );
   el(
     "p",
@@ -328,7 +388,7 @@ function learn() {
   );
   el(
     "small",
-    "لا يُحفظ تسجيل صوتي ولا يُرسل الصوت. يزول النمط المؤقت عند تحديث الصفحة.",
+    "يُحفظ نمط رقمي لخصائص صوتك في هذا المتصفح دون تسجيل صوتي أو إرسال. يمكنك حذفه من إعدادات الصوت.",
   );
   btn(
     "بدء المثال · " + item().name,
@@ -355,8 +415,8 @@ function speech() {
     const r = (j.recognition = new SR());
     r.lang = "ar-SA";
     r.continuous = true;
-    r.interimResults = false;
-    matcher.seen.clear();
+    r.interimResults = true;
+    matcher.restart();
     r.onstart = () => {
       if (job === j) {
         j.started = Date.now();
@@ -364,14 +424,45 @@ function speech() {
         say("أستمع إلى الكلمات العربية…");
       }
     };
+    r.onspeechstart = () => {
+      if (job === j && j.recognition === r) {
+        say("وصل صوت · أنتظر الكلمات…");
+        meter(0.07);
+      }
+    };
+    r.onspeechend = () => {
+      if (job === j && j.recognition === r) meter(0);
+    };
     r.onresult = (e) => {
-      if (job !== j || r !== j.recognition) return;
+      if (job !== j || j.recognition !== r) return;
       const n = matcher.accept(e);
       if (n) add(n);
-      say(n ? "تم العدّ · " + num(n) : "أستمع إلى بقية الذكر…");
+      const last = e.results[e.results.length - 1];
+      const text = last?.[0].transcript.trim() || "";
+      trace(
+        text ? "سُمِع: " + (text.length > 38 ? "…" : "") + text.slice(-38) : "",
+      );
+      if (matcher.revised) say("تغيّرت القراءة · تراجع إن زاد العدد");
+      else if (n) say("✓ احتُسب " + num(n) + " · المجموع " + num(item().n));
+      else if (matcher.partial)
+        say(
+          "بانتظار بقية الذكر · " +
+            num(matcher.partial) +
+            " من " +
+            num(matcher.words.length),
+        );
+      else if (matcher.credited) say("تم العدّ · بانتظار تأكيد المتصفح");
+      else if (matcher.confirmed)
+        say("✓ تم التأكيد · المجموع " + num(item().n));
+      else say(text ? "لم يتطابق الذكر بعد" : "أستمع…");
     };
     r.onerror = (e) => {
-      if (job === j && e.error !== "no-speech")
+      if (
+        job === j &&
+        j.recognition === r &&
+        !j.finishing &&
+        e.error !== "no-speech"
+      )
         stop(
           e.error === "not-allowed"
             ? "تحقّق من إذن الميكروفون"
@@ -379,13 +470,18 @@ function speech() {
         );
     };
     r.onend = () => {
-      if (job !== j) return;
+      if (job !== j || j.recognition !== r) return;
+      if (j.finishing) {
+        stop("توقف الاستماع · العدد " + num(item().n));
+        return;
+      }
+      j.recognition = null;
       if (!j.started || Date.now() - j.started < 500) {
         stop("توقّف التعرّف. جرّب المطابقة المحليّة.");
         return;
       }
       j.started = 0;
-      j.timeout = setTimeout(run, 400);
+      j.timeout = setTimeout(run, 120);
     };
     try {
       r.start();
@@ -398,17 +494,40 @@ function speech() {
 $("#mic").onclick = () => {
   if (job) {
     const j = job;
+    if (j.recognition && j.started) {
+      j.finishing = true;
+      $("#mic").disabled = true;
+      say("أنتظر آخر الكلمات…");
+      j.finishTimer = setTimeout(() => {
+        if (job === j) {
+          if (j.enroll) review(j.text);
+          else stop();
+        }
+      }, 1500);
+      try {
+        j.recognition.stop();
+      } catch {
+        stop();
+      }
+      return;
+    }
     if (j.detector && j.ready && (j.learning || j.detector.active))
       j.detector.finish();
     if (job === j) stop();
-  } else if (web) speech();
+  } else if (!item().name) newDhikr();
+  else if (web) speech();
   else if (refs().length) local(false);
   else learn();
 };
 $("#reset").onclick = () => {
   stop();
   sheet("تصفير العدد");
-  el("p", "هل تريد تصفير عدد «" + item().name + "»؟ لن يتغيّر نمط الصوت.");
+  el(
+    "p",
+    item().name
+      ? "هل تريد تصفير عدد «" + item().name + "»؟ لن يتغيّر نمط الصوت."
+      : "هل تريد تصفير العدد؟",
+  );
   btn(
     "تصفير",
     () => {
@@ -422,48 +541,176 @@ $("#reset").onclick = () => {
   );
   btn("إلغاء", () => dialog.close(), panel, "secondary");
 };
-function choose(i) {
+function selectPhrase(name, browser) {
+  const canonical = normalize(name);
+  let i = data.items.findIndex(
+    (x) => x.name && normalize(x.name) === canonical,
+  );
+  if (i < 0) i = data.items.push({ name, n: 0 }) - 1;
   data.idx = i;
-  if (item().custom && !item().typed) web = false;
-  save();
+  // Keep the original storage key even if a later transcript differs in spelling.
+  if (browser) item().typed = true;
+  useWeb(browser);
   draw();
   dialog.close();
 }
-$("#choose").onclick = () => {
+function newDhikr() {
   stop();
-  sheet("اختيار الذكر");
+  sheet("تعلّم ذكر جديد");
+  if (SR) {
+    el(
+      "p",
+      "قل الذكر مرة كاملة، ثم اضغط «انتهيت». ستظهر الكلمات لتراجعها قبل العدّ. مثال التعريف لا يُحتسب.",
+    );
+    el(
+      "small",
+      "يستخدم التفريغ العربي خدمة المتصفح التي قد ترسل الصوت إلى خوادمها. يحفظ التطبيق الذكر الذي تعتمده وعدده على هذا الجهاز فقط، دون تسجيل صوتي.",
+    );
+    btn(
+      "ابدأ التعرف على ذكري",
+      () => {
+        dialog.close();
+        enroll();
+      },
+      panel,
+      "primary",
+    );
+  } else
+    el(
+      "p",
+      "لا يدعم هذا المتصفح التفريغ العربي. يمكنك استخدام المطابقة المحلية أو العد اليدوي.",
+    );
+  btn("مطابقة محليّة دون إرسال الصوت", localName, panel, "secondary");
+}
+function localName() {
+  sheet("ذكر محليّ");
+  el(
+    "p",
+    "اختر اسمًا لتستعيد النمط نفسه لاحقًا، أو اتركه فارغًا. لا تحتاج إلى كتابة الذكر.",
+  );
+  const input = el("input", "");
+  input.placeholder = "اسم اختياري";
+  input.maxLength = 90;
+  input.setAttribute("aria-label", input.placeholder);
+  btn(
+    "متابعة",
+    () => {
+      const label = input.value.trim();
+      if (label && !normalize(label)) {
+        input.setCustomValidity("استخدم أحرفًا عربية");
+        input.reportValidity();
+        input.oninput = () => input.setCustomValidity("");
+        return;
+      }
+      if (!label) {
+        const name = "ذِكْرِي " + num(data.items.length + 1);
+        data.idx =
+          data.items.push({ name, n: 0, custom: true, typed: false }) - 1;
+        useWeb(false);
+        dialog.close();
+        draw();
+      } else {
+        const exists = data.items.some(
+          (x) => normalize(x.name) === normalize(label),
+        );
+        selectPhrase(label, false);
+        if (!exists) {
+          item().custom = true;
+          item().typed = false;
+          save();
+        }
+      }
+      if (refs().length) local(false);
+      else learn();
+    },
+    panel,
+    "primary",
+  );
+}
+function enroll() {
+  if (job || !SR) return;
+  const j = begin(true);
+  j.enroll = true;
+  j.text = "";
+  const r = (j.recognition = new SR());
+  r.lang = "ar-SA";
+  r.continuous = true;
+  r.interimResults = true;
+  r.onstart = () => {
+    if (job !== j) return;
+    j.started = Date.now();
+    $("#action").textContent = "انتهيت";
+    say("ردّد ذكرك مرة واحدة ثم اضغط «انتهيت»");
+    j.enrollTimer = setTimeout(() => {
+      if (job === j && !j.finishing) $("#mic").click();
+    }, 60000);
+  };
+  r.onresult = (e) => {
+    if (job !== j) return;
+    const text = Array.from(e.results, (res) => res[0].transcript.trim())
+      .join(" ")
+      .trim();
+    if (!normalize(text)) return;
+    j.text = text;
+    trace(text.slice(-45));
+    say("أكمل الذكر ثم اضغط «انتهيت»");
+  };
+  r.onerror = (e) => {
+    if (job !== j || j.finishing) return;
+    if (e.error === "no-speech" && j.text) return;
+    stop(
+      e.error === "not-allowed"
+        ? "اسمح بالميكروفون في إعدادات الموقع"
+        : "تعذّر سماع الذكر · حاول مجددًا أو استخدم المطابقة المحليّة",
+    );
+  };
+  r.onend = () => {
+    if (job === j) review(j.text);
+  };
+  try {
+    r.start();
+  } catch {
+    stop("تعذّر بدء التعرّف العربي");
+  }
+}
+function review(text) {
+  stop();
+  if (!normalize(text)) {
+    say("لم تصل كلمات عربية · أعد المحاولة");
+    return;
+  }
+  sheet("هل هذا ذكرك؟");
+  const input = el("textarea", text);
+  input.rows = 3;
+  input.setAttribute("aria-label", "الذكر المسموع");
   el(
     "small",
-    "لذكرٍ طويل أو غير مدرج، أضفه باسم تختاره أو اترك الحقل فارغًا ثم عرّف المسبحة بصوتك.",
+    "يمكنك تصحيح الكلمات هنا. سيُستعاد العدد السابق إن كان الذكر محفوظًا.",
   );
-  const f = el("form", ""),
-    input = el("input", "", f);
-  input.placeholder = "نصّ الذكر أو اسم اختياري";
-  input.setAttribute("aria-label", input.placeholder);
-  input.type = "text";
-  input.maxLength = 500;
-  el("button", "إضافة ذكر خاص", f, "secondary");
-  f.onsubmit = (e) => {
-    e.preventDefault();
-    const s = input.value.trim();
-    let i = s ? data.items.findIndex((x) => x.name === s) : -1;
-    if (i === -1)
-      i =
-        data.items.push({
-          name: s || "ذِكْرِي " + num(data.items.length - names.length + 1),
-          n: 0,
-          custom: true,
-          typed: Boolean(normalize(s)),
-        }) - 1;
-    choose(i);
-  };
-  data.items.forEach((x, i) => {
-    const b = btn("", () => choose(i));
-    el("span", x.name, b);
-    el("b", num(x.n), b);
-    b.setAttribute("aria-pressed", i === data.idx);
-  });
-};
+  function accept(start) {
+    const phrase = input.value.trim();
+    if (!normalize(phrase)) {
+      input.setCustomValidity("أدخل ذكرًا بالعربية");
+      input.reportValidity();
+      input.oninput = () => input.setCustomValidity("");
+      return;
+    }
+    selectPhrase(phrase, true);
+    if (start) speech();
+  }
+  btn("اعتماد وبدء العدّ", () => accept(true), panel, "primary");
+  btn("اعتماد فقط", () => accept(false), panel, "secondary");
+  btn(
+    "إعادة المحاولة",
+    () => {
+      dialog.close();
+      enroll();
+    },
+    panel,
+    "secondary",
+  );
+}
+$("#choose").onclick = newDhikr;
 $("#palette").onclick = () => {
   stop();
   sheet("المظهر");
@@ -487,8 +734,14 @@ $("#palette").onclick = () => {
 function settings() {
   stop();
   sheet("إعدادات الصوت");
+  if (!item().name) {
+    btn("تعلّم ذكر جديد", newDhikr, panel, "primary");
+    btn("مطابقة محليّة دون تفريغ", localName);
+    return;
+  }
+  btn("تعلّم ذكر جديد", newDhikr);
   const l = btn("المطابقة المحليّة", () => {
-    web = false;
+    useWeb(false);
     draw();
     settings();
   });
@@ -515,15 +768,31 @@ function settings() {
     ).setAttribute("aria-pressed", v === data.sense);
   }
   if (refs().length) {
+    el(
+      "small",
+      (unsaved.has(data.idx)
+        ? "النمط لهذه الجلسة فقط"
+        : "النمط محفوظ لهذا الذكر على الجهاز") +
+        " · " +
+        num(refs().length) +
+        " من ٣ أمثلة",
+    );
     if (refs().length < 3)
       btn("إضافة مثال صوتي", () => {
-        web = false;
+        useWeb(false);
         dialog.close();
         local(true);
       });
     btn("نسيان النمط الصوتي", () => {
+      try {
+        storePattern(item().name, []);
+      } catch {
+        el("p", "تعذّر حذف النمط. تحقّق من إعدادات التخزين.");
+        return;
+      }
       templates.delete(data.idx);
-      web = false;
+      unsaved.delete(data.idx);
+      useWeb(false);
       draw();
       dialog.close();
     });
@@ -532,12 +801,12 @@ function settings() {
     sheet("التعرّف عبر المتصفح");
     el(
       "p",
-      "قد يرسل المتصفح صوتك إلى خوادم مزوّد الخدمة. يلزم اختيار الذكر بنصّه الكامل. لا يتطلّب التطبيق مفتاحًا أو اشتراكًا.",
+      "قد يرسل المتصفح صوتك إلى خوادم مزوّد الخدمة. يلزم اختيار الذكر بنصّه الكامل. سيُحفظ اختيار هذا الوضع لهذا الذكر حتى تغيّره، ولا يبدأ الاستماع إلا بضغطة منك.",
     );
     btn(
       "استخدام التعرّف عبر المتصفح",
       () => {
-        web = true;
+        useWeb(true);
         draw();
         dialog.close();
       },
@@ -558,7 +827,7 @@ function settings() {
   );
   el(
     "small",
-    "تُحفظ الأعداد والأسماء على هذا الجهاز فقط. يتوقف الاستماع عند مغادرة الصفحة.",
+    "تُحفظ الأعداد والأسماء والأنماط المحلية في هذا المتصفح. يُحفظ النصّ المعتمد دون تسجيلات أو تفريغ جلسات العدّ. يتوقف الاستماع عند مغادرة الصفحة.",
   );
 }
 $("#settings").onclick = $("#mode").onclick = settings;

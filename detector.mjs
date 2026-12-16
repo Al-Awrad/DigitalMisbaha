@@ -141,8 +141,8 @@ export class Detector {
         }
       }
       this.silence = Math.max(
-        Math.min(75, gap + 10),
-        Math.min(17, Math.round(this.len * 0.24)),
+        Math.min(75, gap + 5),
+        Math.max(6, Math.min(11, Math.round(this.len * 0.14))),
       );
     }
   }
@@ -153,6 +153,7 @@ export class Detector {
     this.hits = 0;
     this.voiced = 0;
     this.active = false;
+    this.nextProbe = 0;
   }
   push(samples) {
     let sum = 0;
@@ -200,10 +201,37 @@ export class Detector {
       this.finish();
       return;
     }
+    // Look for a complete phrase followed by the start of the next one.
+    // Keep a short look-ahead so the prefix of a longer dhikr is not enough.
+    if (
+      voiced &&
+      this.frames.length >= this.len * 0.85 &&
+      this.frames.length >= this.nextProbe
+    ) {
+      const ahead = Math.max(7, Math.min(16, Math.round(this.len * 0.18)));
+      const stride = Math.max(3, Math.round(this.len * 0.055));
+      this.nextProbe = this.frames.length + stride;
+      const cut = this.frames.length - ahead;
+      if (
+        cut <= 1.42 * this.len &&
+        score(this.frames.slice(0, cut), this.refs) < this.limit * 0.9
+      ) {
+        const tail = this.frames.slice(cut);
+        const beginning = this.refs.map((ref) => ref.slice(0, ahead));
+        if (score(tail, beginning) < this.limit * 1.2) {
+          this.frames = tail;
+          this.voiced = tail.filter((x) => x.some(Boolean)).length;
+          this.nextProbe = 0;
+          this.emit("count");
+          return;
+        }
+      }
+    }
     // Bound memory and latency for speech without pauses.
     if (this.frames.length - this.tail > 2.15 * this.len) {
       const n = this.bestEnd(this.frames);
       this.frames.splice(0, n || Math.ceil(this.len * 0.45));
+      this.nextProbe = 0;
       this.voiced = this.frames.filter((x) => x.some(Boolean)).length;
       if (n) this.emit("count");
     }
@@ -270,6 +298,8 @@ export function normalize(text) {
     .replace(/ى/g, "ي")
     .replace(/[^ء-ي]+/g, " ")
     .trim()
+    .replace(/([اوي])\1{2,}/g, "$1")
+    .replace(/اللة(?= |$)/g, "الله")
     .replace(/سبحانالله/g, "سبحان الله")
     .replace(/الحمدلله/g, "الحمد لله")
     .replace(/استغفرالله/g, "استغفر الله")
@@ -277,31 +307,80 @@ export function normalize(text) {
     .replace(/الاالله/g, "الا الله")
     .replace(/اللهاكبر/g, "الله اكبر");
 }
-// Consume only new final results, retaining a partial phrase across result boundaries.
+// Permit a single transcription slip in a longer word, but never skip a
+// word, change the first two letters, or fuzz short words such as الله.
+function fitsPrefix(parts, words) {
+  let slips = 0;
+  for (let j = 0; j < parts.length; j++) {
+    const a = parts[j],
+      b = words[j];
+    if (a === b) continue;
+    if (
+      !b ||
+      ++slips > 1 ||
+      words.length < 2 ||
+      Math.min(a.length, b.length) < 5 ||
+      a.slice(0, 2) !== b.slice(0, 2) ||
+      Math.abs(a.length - b.length) > 1
+    )
+      return false;
+    let i = 2;
+    while (i < Math.min(a.length, b.length) && a[i] === b[i]) i++;
+    if (
+      a.slice(i + Number(a.length >= b.length)) !==
+      b.slice(i + Number(b.length >= a.length))
+    )
+      return false;
+  }
+  return true;
+}
+// Final results form an immutable prefix. Rebuild only the provisional tail
+// on each revision and credit each complete phrase as soon as it appears.
 export class ArabicMatches {
   constructor(phrase) {
     this.words = normalize(phrase).split(" ");
-    this.pending = [];
-    this.seen = new Set();
+    this.prefix = [];
+    this.restart();
+  }
+  restart() {
+    this.finalIndex = 0;
+    this.credited = 0;
+    this.partial = this.prefix.length;
+    this.revised = false;
   }
   accept(event) {
-    let total = 0;
-    for (let i = event.resultIndex; i < event.results.length; i++) {
-      const result = event.results[i];
-      if (!result.isFinal || this.seen.has(i)) continue;
-      this.seen.add(i);
-      const text = normalize(result[0].transcript);
-      if (!text) continue;
-      for (const w of text.split(" ")) {
-        this.pending.push(w);
-        while (this.pending.some((part, j) => part !== this.words[j]))
-          this.pending.shift();
-        if (this.pending.length === this.words.length) {
-          total++;
-          this.pending = [];
+    const results = event.results;
+    const pending = this.prefix.slice();
+    const first = this.finalIndex;
+    let found = 0,
+      finalCount = 0;
+    for (let i = this.finalIndex; i < results.length; i++) {
+      const r = results[i];
+      const text = normalize(r[0].transcript);
+      if (text)
+        for (const word of text.split(" ")) {
+          pending.push(word);
+          while (!fitsPrefix(pending, this.words)) pending.shift();
+          if (pending.length === this.words.length) {
+            found++;
+            pending.length = 0;
+          }
         }
+      if (r.isFinal && i === this.finalIndex) {
+        this.prefix = pending.slice();
+        this.finalIndex++;
+        finalCount = found;
       }
     }
-    return total;
+    this.partial = pending.length;
+    const added = Math.max(0, found - this.credited);
+    const settled =
+      this.finalIndex > first && this.finalIndex === results.length;
+    this.confirmed = finalCount > 0;
+    this.revised = settled && finalCount < this.credited;
+    // A shortened interim result can grow back. Never count its recovery twice.
+    this.credited = Math.max(this.credited, found) - finalCount;
+    if (settled) this.credited = 0;
+    return added;
   }
 }
