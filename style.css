@@ -103,6 +103,7 @@ header,
 .icons,
 h1,
 .row,
+#choose,
 .primary,
 .ornament,
 .actions button,
@@ -216,22 +217,25 @@ main {
 .ornament:before {
   transform: scaleX(-1);
 }
-#phrase {
+#choose {
   font:
     700 clamp(30px, 5svh, 49px)/1.55 Amiri,
     serif;
-  padding: 0;
+  padding: 0 10px;
   max-width: min(580px, 100%);
   text-wrap: balance;
   overflow-wrap: anywhere;
 }
-#phrase.long {
+#choose.long {
   font-size: 25px;
 }
 #phrase {
   min-width: 0;
 }
-
+#choose svg {
+  color: var(--gold);
+  width: 18px;
+}
 .instrument {
   position: relative;
   width: 100%;
@@ -516,7 +520,7 @@ body:has(dialog[open]) {
   #counter {
     width: min(68vw, 36svh);
   }
-  #phrase {
+  #choose {
     font-size: 29px;
   }
 }
@@ -603,23 +607,30 @@ body:has(dialog[open]) {
     width: min(66vw, 32svh);
   }
 }
-
+textarea {
+  color: var(--text);
+  background: var(--bg);
+  width: 100%;
+  border-radius: 14px;
+  padding: 12px;
+  border: 1px solid var(--edge);
+  font:
+    700 24px/1.8 Amiri,
+    serif;
+  resize: vertical;
+}
 #phrase {
+  max-height: 5.4em;
+  overflow-y: auto;
+  scrollbar-width: thin;
+}
+#choose.long #phrase {
   line-height: 1.8;
-  white-space: normal;
-  overflow-wrap: anywhere;
 }
-#notice {
-  margin: 0;
-  color: var(--gold);
-  font-size: 11px;
-  line-height: 1.55;
-}
-.live #notice {
-  display: none;
-}
-@media (max-height: 650px) {
-  #counter {
-    width: min(65vw, 31svh);
-  }
+#choose svg {
+  border: 1px solid var(--edge);
+  border-radius: 50%;
+  width: 26px;
+  height: 26px;
+  padding: 3px;
 }

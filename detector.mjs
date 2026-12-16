@@ -384,31 +384,3 @@ export class ArabicMatches {
     return added;
   }
 }
-// A browser may deliver a whole streak before reporting a pause. Find a
-// repeating prefix, including a final partial repeat, without a preset list.
-export function openingPhrase(text) {
-  const raw = text
-    .trim()
-    .split(/\s+/)
-    .filter((w) => normalize(w));
-  const tokens = raw.flatMap((word, i) =>
-    normalize(word)
-      .split(" ")
-      .map((value) => ({ value, i })),
-  );
-  const words = tokens.map((t) => t.value);
-  for (let n = 1; n <= words.length / 2; n++) {
-    if (tokens[n - 1].i === tokens[n].i) continue;
-    const unit = words.slice(0, n);
-    let repeats = true;
-    for (let j = n; j < words.length; j += n) {
-      if (!fitsPrefix(words.slice(j, j + n), unit)) {
-        repeats = false;
-        break;
-      }
-    }
-    if (repeats)
-      return { name: raw.slice(0, tokens[n].i).join(" "), repeating: true };
-  }
-  return { name: raw.join(" "), repeating: false };
-}

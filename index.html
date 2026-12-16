@@ -10,8 +10,8 @@
     <meta name="referrer" content="no-referrer" />
     <title>المسبحة الرقمية | تسبيح بالصوت</title>
     <link rel="icon" href="assets/voice.svg" />
-    <link rel="stylesheet" href="style.css?v=4" />
-    <script type="module" src="app.mjs?v=4"></script>
+    <link rel="stylesheet" href="style.css?v=3" />
+    <script type="module" src="app.mjs?v=3"></script>
   </head>
   <body>
     <div class="sky"></div>
@@ -42,7 +42,10 @@
         <div class="intro">
           <div class="verse">﴿وَٱذْكُر رَّبَّكَ كَثِيرًا وَسَبِّحْ بِٱلْعَشِىِّ وَٱلْإِبْكَـٰرِ﴾</div>
           <div class="ornament">✧</div>
-          <div id="phrase" dir="rtl"></div>
+          <button id="choose">
+            <span id="phrase"></span
+            ><svg viewBox="0 0 24 24"><path d="M12 5v14M5 12h14" /></svg>
+          </button>
         </div>
         <div class="instrument">
           <div id="wave" aria-hidden="true"></div>
@@ -83,9 +86,7 @@
               </svg>
               <span id="action"></span>
             </button>
-            <small id="notice"
-              >قد يرسل المتصفح صوتك إلى خدمة التعرّف على الكلام</small
-            ><button id="mode"></button>
+            <button id="mode"></button>
           </div>
         </div>
       </main>
